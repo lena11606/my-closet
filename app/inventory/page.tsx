@@ -40,6 +40,7 @@ export default function InventoryPage() {
   const [imagePath, setImagePath] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState("");
   const [extractingImage, setExtractingImage] = useState(false);
+  const [productImageUrls, setProductImageUrls] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -112,6 +113,7 @@ export default function InventoryPage() {
     setImageZoom(1);
     setImagePositionX(50);
     setImagePositionY(50);
+    setProductImageUrls([]);
   }
 
   function openAddDrawer() {
@@ -134,6 +136,7 @@ export default function InventoryPage() {
     setImageZoom(item.image_zoom || 1);
     setImagePositionX(item.image_position_x ?? 50);
     setImagePositionY(item.image_position_y ?? 50);
+    setProductImageUrls([]);
     setMessage(null);
     setDrawerOpen(true);
   }
@@ -153,6 +156,7 @@ export default function InventoryPage() {
 
     setImage(file);
     setImageUrl("");
+    setProductImageUrls([]);
     setImagePreview(URL.createObjectURL(file));
   }
 
@@ -169,14 +173,21 @@ export default function InventoryPage() {
       const response = await fetch(`/api/garment-image?url=${encodeURIComponent(link.trim())}`);
       const data = await response.json();
 
-      if (!response.ok || !data.imageUrl) {
+      const candidates = Array.isArray(data.imageUrls)
+        ? data.imageUrls.filter((candidate: unknown): candidate is string => typeof candidate === "string")
+        : data.imageUrl
+          ? [data.imageUrl]
+          : [];
+
+      if (!response.ok || candidates.length === 0) {
         throw new Error(data.error || "No product image was found.");
       }
 
-      setImageUrl(data.imageUrl);
+      setProductImageUrls(candidates);
+      setImageUrl(candidates[0]);
       setImagePath(null);
       setImage(null);
-      setImagePreview(data.imageUrl);
+      setImagePreview(candidates[0]);
     } catch {
       setMessage({
         type: "error",
@@ -193,6 +204,7 @@ export default function InventoryPage() {
     setImageUrl("");
     setImagePath(null);
     setImagePreview("");
+    setProductImageUrls([]);
   }
 
   function clamp(value: number, minimum: number, maximum: number) {
@@ -439,7 +451,7 @@ export default function InventoryPage() {
             )}
           </div>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {filteredItems.map((item) => (
               <li key={item.id} className="overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
                 <div className="aspect-[4/3] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
@@ -522,7 +534,7 @@ export default function InventoryPage() {
                 Brand
                 <input value={brand} onChange={(event) => setBrand(event.target.value)} required placeholder="e.g. COS" className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]" />
               </label>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 min-[400px]:grid-cols-2">
                 <label className="flex flex-col gap-2 text-sm font-medium">
                   Category
                   <select
@@ -641,6 +653,7 @@ export default function InventoryPage() {
                       onChange={(event) => {
                         setImageUrl(event.target.value);
                         setImagePath(null);
+                        setProductImageUrls([]);
                         setImagePreview(event.target.value);
                       }}
                       type="url"
@@ -650,6 +663,34 @@ export default function InventoryPage() {
                   </label>
                 )}
               </div>
+
+              {productImageUrls.length > 1 && (
+                <div className="flex flex-col gap-2">
+                  <p className="text-sm font-medium">Choose a product photo</p>
+                  <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-4" aria-label="Choose a product photo">
+                    {productImageUrls.map((candidate, index) => (
+                      <button
+                        key={candidate}
+                        type="button"
+                        onClick={() => {
+                          setImageUrl(candidate);
+                          setImagePath(null);
+                          setImage(null);
+                          setImagePreview(candidate);
+                          setImageZoom(1);
+                          setImagePositionX(50);
+                          setImagePositionY(50);
+                        }}
+                        className={`aspect-square overflow-hidden rounded-sm border-2 bg-[#DCD8D2] ${imagePreview === candidate ? "border-[#344552]" : "border-transparent"}`}
+                        aria-label={`Use product photo ${index + 1}`}
+                        aria-pressed={imagePreview === candidate}
+                      >
+                        <img src={candidate} alt="" className="h-full w-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="submit"
