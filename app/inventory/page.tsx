@@ -11,6 +11,8 @@ type ClothingItem = {
   size: string;
   color: string;
   link: string;
+  image_url: string | null;
+  image_path: string | null;
 };
 
 export default function InventoryPage() {
@@ -20,10 +22,16 @@ export default function InventoryPage() {
   const [size, setSize] = useState("");
   const [color, setColor] = useState("");
   const [link, setLink] = useState("");
+  const [image, setImage] = useState<File | null>(null);
+  const [imageUrl, setImageUrl] = useState("");
+  const [imagePath, setImagePath] = useState<string | null>(null);
+  const [imagePreview, setImagePreview] = useState("");
+  const [extractingImage, setExtractingImage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   async function loadItems() {
@@ -73,11 +81,102 @@ export default function InventoryPage() {
     return () => document.removeEventListener("keydown", handleEscape);
   }, [drawerOpen]);
 
+  function resetDrawer() {
+    setEditingId(null);
+    setBrand("");
+    setType("");
+    setSize("");
+    setColor("");
+    setLink("");
+    setImageUrl("");
+    setImagePath(null);
+    setImagePreview("");
+    setImage(null);
+  }
+
+  function openAddDrawer() {
+    resetDrawer();
+    setMessage(null);
+    setDrawerOpen(true);
+  }
+
+  function openEditDrawer(item: ClothingItem) {
+    setEditingId(item.id);
+    setBrand(item.brand);
+    setType(item.type);
+    setSize(item.size);
+    setColor(item.color || "");
+    setLink(item.link || "");
+    setImageUrl(item.image_url || "");
+    setImagePath(item.image_path || null);
+    setImage(null);
+    setImagePreview(item.image_url || "");
+    setMessage(null);
+    setDrawerOpen(true);
+  }
+
+  function handleImageFile(file?: File) {
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setMessage({ type: "error", text: "Please choose an image file." });
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setMessage({ type: "error", text: "The image must be smaller than 5 MB." });
+      return;
+    }
+
+    setImage(file);
+    setImageUrl("");
+    setImagePreview(URL.createObjectURL(file));
+  }
+
+  async function extractProductImage() {
+    if (!link.trim()) {
+      setMessage({ type: "error", text: "Paste a product link before finding an image." });
+      return;
+    }
+
+    setExtractingImage(true);
+    setMessage(null);
+
+    try {
+      const response = await fetch(`/api/garment-image?url=${encodeURIComponent(link.trim())}`);
+      const data = await response.json();
+
+      if (!response.ok || !data.imageUrl) {
+        throw new Error(data.error || "No product image was found.");
+      }
+
+      setImageUrl(data.imageUrl);
+      setImage(null);
+      setImagePreview(data.imageUrl);
+      setMessage({ type: "success", text: "Product image found. Review it before saving." });
+    } catch (error) {
+      setMessage({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not extract a product image.",
+      });
+    } finally {
+      setExtractingImage(false);
+    }
+  }
+
+  function removeImage() {
+    if (imagePreview.startsWith("blob:")) URL.revokeObjectURL(imagePreview);
+    setImage(null);
+    setImageUrl("");
+    setImagePath(null);
+    setImagePreview("");
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
     if (!brand.trim() || !type.trim() || !size.trim()) {
-      alert("Brand, Type, and Size are required.");
+      setMessage({ type: "error", text: "Brand, Type, and Size are required." });
       return;
     }
 
@@ -94,42 +193,92 @@ export default function InventoryPage() {
       return;
     }
 
-    const { error } = await supabase
-      .from("clothing_items")
-      .insert({ brand, type, size, color, link, user_id: user.id });
+    let nextImageUrl = imageUrl.trim() || null;
+    let nextImagePath = imagePath;
 
-    setSubmitting(false);
+    try {
+      if (image) {
+        const itemId = editingId || crypto.randomUUID();
+        const extension = image.name.split(".").pop()?.toLowerCase() || "jpg";
+        const uploadPath = `${user.id}/${itemId}.${extension}`;
 
-    if (error) {
+        if (nextImagePath && nextImagePath !== uploadPath) {
+          await supabase.storage.from("wardrobe-images").remove([nextImagePath]);
+        }
+
+        const { error: uploadError } = await supabase.storage
+          .from("wardrobe-images")
+          .upload(uploadPath, image, { upsert: true, cacheControl: "3600" });
+
+        if (uploadError) throw uploadError;
+
+        const { data: publicUrl } = supabase.storage
+          .from("wardrobe-images")
+          .getPublicUrl(uploadPath);
+
+        nextImageUrl = publicUrl.publicUrl;
+        nextImagePath = uploadPath;
+      }
+
+      const values = {
+        brand: brand.trim(),
+        type: type.trim(),
+        size: size.trim(),
+        color: color.trim(),
+        link: link.trim(),
+        image_url: nextImageUrl,
+        image_path: nextImagePath,
+      };
+
+      const result = editingId
+        ? await supabase
+            .from("clothing_items")
+            .update(values)
+            .eq("id", editingId)
+            .eq("user_id", user.id)
+        : await supabase
+            .from("clothing_items")
+            .insert({ id: crypto.randomUUID(), ...values, user_id: user.id });
+
+      if (result.error) throw result.error;
+
+      const savedAsEdit = editingId !== null;
+      resetDrawer();
+      setDrawerOpen(false);
+      setMessage({
+        type: "success",
+        text: savedAsEdit ? "Item updated." : "Item added to inventory!",
+      });
+      await loadItems();
+    } catch (error) {
       console.error(error);
+      const errorMessage = error instanceof Error ? error.message : "Could not save the item.";
       const setupIssue =
-        error.code === "42703" ||
-        error.code === "PGRST204" ||
-        error.message.includes("user_id");
+        errorMessage.includes("wardrobe-images") ||
+        errorMessage.includes("image_url") ||
+        errorMessage.includes("image_path") ||
+        errorMessage.includes("column");
+
       setMessage({
         type: "error",
         text: setupIssue
-          ? "Inventory setup is incomplete. Run supabase-auth.sql in the Supabase SQL Editor, then refresh."
-          : `Could not add item: ${error.message}`,
+          ? "Image or inventory setup is incomplete. Run the updated supabase-auth.sql, then refresh."
+          : `Could not save item: ${errorMessage}`,
       });
-      return;
+    } finally {
+      setSubmitting(false);
     }
-
-    setBrand("");
-    setType("");
-    setSize("");
-    setColor("");
-    setLink("");
-    setDrawerOpen(false);
-    setMessage({ type: "success", text: "Item added to inventory!" });
-    loadItems();
   }
 
-  async function handleDelete(id: string) {
+  async function handleDelete(item: ClothingItem) {
+    if (item.image_path) {
+      await supabase.storage.from("wardrobe-images").remove([item.image_path]);
+    }
+
     const { error } = await supabase
       .from("clothing_items")
       .delete()
-      .eq("id", id);
+      .eq("id", item.id);
 
     if (error) {
       console.error(error);
@@ -171,7 +320,7 @@ export default function InventoryPage() {
           </div>
           <button
             type="button"
-            onClick={() => { setMessage(null); setDrawerOpen(true); }}
+            onClick={openAddDrawer}
             className="rounded bg-[#344552] px-5 py-3 text-sm font-medium text-[#F7F5EE]"
           >
             + Add item
@@ -211,7 +360,7 @@ export default function InventoryPage() {
               {items.length === 0 ? "Your wardrobe is ready for its first piece." : "No matching pieces."}
             </p>
             {items.length === 0 && (
-              <button type="button" onClick={() => setDrawerOpen(true)} className="mt-4 text-sm underline underline-offset-4">
+              <button type="button" onClick={openAddDrawer} className="mt-4 text-sm underline underline-offset-4">
                 Add your first item
               </button>
             )}
@@ -220,8 +369,14 @@ export default function InventoryPage() {
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filteredItems.map((item) => (
               <li key={item.id} className="overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
-                <div className="aspect-[4/3] bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)] p-4">
-                  <span className="text-xs uppercase tracking-[0.16em] text-[#344552]/70">{item.type}</span>
+                <div className="aspect-[4/3] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
+                  {item.image_url ? (
+                    <img src={item.image_url} alt={`${item.brand} ${item.type}`} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full items-end p-4">
+                      <span className="text-xs uppercase tracking-[0.16em] text-[#344552]/70">{item.type}</span>
+                    </div>
+                  )}
                 </div>
                 <div className="p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -230,14 +385,23 @@ export default function InventoryPage() {
                       <p className="mt-1 text-sm text-[#344552]/80">{item.type} · Size {item.size}</p>
                       {item.color && <p className="mt-1 text-sm text-[#344552]/70">{item.color}</p>}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(item.id)}
-                      aria-label={`Delete ${item.brand} ${item.type}`}
-                      className="text-xs text-[#663540] underline underline-offset-4"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex flex-none gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openEditDrawer(item)}
+                        className="text-xs underline underline-offset-4"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item)}
+                        aria-label={`Delete ${item.brand} ${item.type}`}
+                        className="text-xs text-[#663540] underline underline-offset-4"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                   {item.link && (
                     <a href={item.link} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm underline underline-offset-4">
@@ -263,7 +427,7 @@ export default function InventoryPage() {
             <div className="mb-8 flex items-start justify-between">
               <div>
                 <p className="text-xs font-medium uppercase tracking-[0.22em] text-[#344552]">Inventory</p>
-                <h2 className="mt-2 font-serif text-3xl">Add a piece</h2>
+                <h2 className="mt-2 font-serif text-3xl">{editingId ? "Edit piece" : "Add a piece"}</h2>
               </div>
               <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-full border border-[#A6B7C5] text-xl">×</button>
             </div>
@@ -291,13 +455,58 @@ export default function InventoryPage() {
                 Product link <span className="font-normal text-[#344552]/70">(optional)</span>
                 <input value={link} onChange={(event) => setLink(event.target.value)} type="url" placeholder="https://" className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]" />
               </label>
+              <button
+                type="button"
+                onClick={extractProductImage}
+                disabled={extractingImage || !link.trim()}
+                className="-mt-2 text-left text-sm text-[#344552] underline underline-offset-4 disabled:opacity-40"
+              >
+                {extractingImage ? "Finding product image…" : "Find image from product link"}
+              </button>
+              <div className="flex flex-col gap-2 text-sm font-medium">
+                Garment image <span className="font-normal text-[#344552]/70">(optional, one image)</span>
+                {imagePreview ? (
+                  <div className="overflow-hidden rounded-sm border border-[#A6B7C5]">
+                    <img src={imagePreview} alt="Garment preview" className="aspect-[4/3] w-full object-cover" />
+                    <button type="button" onClick={removeImage} className="w-full px-3 py-2 text-left text-sm text-[#663540] underline underline-offset-4">
+                      Remove image
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex aspect-[4/3] cursor-pointer items-center justify-center rounded-sm border border-dashed border-[#A6B7C5] bg-white text-sm text-[#344552]/70">
+                    Choose image
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/heic"
+                      onChange={(event) => handleImageFile(event.target.files?.[0])}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
+
+                {!imagePreview && (
+                  <label className="flex flex-col gap-2 text-sm font-medium">
+                    Or paste an image URL
+                    <input
+                      value={imageUrl}
+                      onChange={(event) => {
+                        setImageUrl(event.target.value);
+                        setImagePreview(event.target.value);
+                      }}
+                      type="url"
+                      placeholder="https://..."
+                      className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]"
+                    />
+                  </label>
+                )}
+              </div>
 
               <button
                 type="submit"
                 disabled={submitting}
                 className="mt-2 rounded bg-[#344552] px-4 py-3 text-sm font-medium text-[#F7F5EE] disabled:cursor-wait disabled:opacity-60"
               >
-                {submitting ? "Adding item…" : "Add to inventory"}
+                {submitting ? (editingId ? "Updating item…" : "Adding item…") : (editingId ? "Save changes" : "Add to inventory")}
               </button>
             </form>
           </aside>
