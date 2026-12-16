@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import AccountMenu from "@/app/account-menu";
@@ -49,6 +49,7 @@ export default function InventoryPage() {
   const [imagePositionY, setImagePositionY] = useState(50);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClothingItem | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; positionX: number; positionY: number } | null>(null);
 
   async function loadItems() {
     const {
@@ -96,12 +97,6 @@ export default function InventoryPage() {
     document.addEventListener("keydown", handleEscape);
     return () => document.removeEventListener("keydown", handleEscape);
   }, [drawerOpen]);
-
-  useEffect(() => {
-    if (!message) return;
-    const timer = window.setTimeout(() => setMessage(null), 4500);
-    return () => window.clearTimeout(timer);
-  }, [message]);
 
   function resetDrawer() {
     setEditingId(null);
@@ -179,12 +174,13 @@ export default function InventoryPage() {
       }
 
       setImageUrl(data.imageUrl);
+      setImagePath(null);
       setImage(null);
       setImagePreview(data.imageUrl);
-    } catch (error) {
+    } catch {
       setMessage({
         type: "error",
-        text: error instanceof Error ? error.message : "Could not extract a product image.",
+        text: "We couldn’t find a photo at that link. Try another product link, upload a photo, or paste a direct image link.",
       });
     } finally {
       setExtractingImage(false);
@@ -197,6 +193,44 @@ export default function InventoryPage() {
     setImageUrl("");
     setImagePath(null);
     setImagePreview("");
+  }
+
+  function clamp(value: number, minimum: number, maximum: number) {
+    return Math.min(maximum, Math.max(minimum, value));
+  }
+
+  function handleImagePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragStartRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      positionX: imagePositionX,
+      positionY: imagePositionY,
+    };
+  }
+
+  function handleImagePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const start = dragStartRef.current;
+    if (!start) return;
+
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const horizontalChange = ((event.clientX - start.x) / bounds.width) * 100;
+    const verticalChange = ((event.clientY - start.y) / bounds.height) * 100;
+
+    setImagePositionX(clamp(start.positionX - horizontalChange, 0, 100));
+    setImagePositionY(clamp(start.positionY - verticalChange, 0, 100));
+  }
+
+  function handleImagePointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragStartRef.current = null;
+  }
+
+  function handleImageWheel(event: React.WheelEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setImageZoom((current) => clamp(current - event.deltaY * 0.002, 1, 3));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -268,11 +302,18 @@ export default function InventoryPage() {
             .update(values)
             .eq("id", editingId)
             .eq("user_id", user.id)
+            .select("id")
+            .maybeSingle()
         : await supabase
             .from("clothing_items")
-            .insert({ id: crypto.randomUUID(), ...values, user_id: user.id });
+            .insert({ id: crypto.randomUUID(), ...values, user_id: user.id })
+            .select("id")
+            .maybeSingle();
 
       if (result.error) throw result.error;
+      if (!result.data) {
+        throw new Error("This item was not found in your closet. Close the editor and try again.");
+      }
 
       resetDrawer();
       setDrawerOpen(false);
@@ -280,19 +321,29 @@ export default function InventoryPage() {
       await loadItems();
     } catch (error) {
       console.error(error);
-      const errorMessage = error instanceof Error ? error.message : "Could not save the item.";
-      const setupIssue =
-        errorMessage.includes("wardrobe-images") ||
-        errorMessage.includes("image_url") ||
-        errorMessage.includes("image_path") ||
-        errorMessage.includes("column");
+      const details = error as { code?: string; message?: string };
+      const messageText = details.message || "";
 
-      setMessage({
-        type: "error",
-        text: setupIssue
-          ? "Image or inventory setup is incomplete. Run the updated supabase-auth.sql, then refresh."
-          : `Could not save item: ${errorMessage}`,
-      });
+      let friendlyMessage = "We couldn’t save this piece. Check the details and try again.";
+
+      if (
+        details.code === "42703" ||
+        details.code === "PGRST204" ||
+        messageText.includes("image_url") ||
+        messageText.includes("image_path") ||
+        messageText.includes("subcategory") ||
+        messageText.includes("column")
+      ) {
+        friendlyMessage = "Your closet needs a quick setup update before this piece can be saved. Please refresh after the latest setup is applied.";
+      } else if (details.code === "42501" || messageText.includes("row-level security")) {
+        friendlyMessage = "We couldn’t confirm permission to save this piece. Sign out and back in, then try again.";
+      } else if (messageText.includes("wardrobe-images") || messageText.includes("storage")) {
+        friendlyMessage = "The photo couldn’t be uploaded. Try a smaller JPG, PNG, or WebP image.";
+      } else if (messageText.includes("not found") || messageText.includes("not found in your closet")) {
+        friendlyMessage = "This piece could not be found anymore. Close the editor and refresh your wardrobe.";
+      }
+
+      setMessage({ type: "error", text: friendlyMessage });
     } finally {
       setSubmitting(false);
     }
@@ -306,11 +357,12 @@ export default function InventoryPage() {
     const { error } = await supabase
       .from("clothing_items")
       .delete()
-      .eq("id", item.id);
+      .eq("id", item.id)
+      .eq("user_id", (await supabase.auth.getUser()).data.user?.id ?? "");
 
     if (error) {
       console.error(error);
-      setMessage({ type: "error", text: "Error deleting item. Please try again." });
+      setMessage({ type: "error", text: "We couldn’t remove this piece. Check your connection and try again." });
       return;
     }
     setDeleteTarget(null);
@@ -335,6 +387,12 @@ export default function InventoryPage() {
       </header>
 
       <div className="mx-auto max-w-6xl px-5 py-8 lg:px-8 lg:py-12">
+        {message?.type === "error" && !drawerOpen && (
+          <p role="alert" className="mb-5 rounded-sm border border-[#663540]/30 bg-[#663540]/5 px-4 py-3 text-sm text-[#663540]">
+            {message.text}
+          </p>
+        )}
+
         <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="mb-2 text-xs font-medium uppercase tracking-[0.22em] text-[#344552]">Your wardrobe</p>
@@ -489,6 +547,9 @@ export default function InventoryPage() {
                     className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]"
                   >
                     <option value="">Choose one</option>
+                    {!((wardrobeCategories[category] as readonly string[]).includes(subcategory)) && subcategory && (
+                      <option value={subcategory}>{subcategory}</option>
+                    )}
                     {wardrobeCategories[category].map((option) => (
                       <option key={option} value={option}>{option}</option>
                     ))}
@@ -521,31 +582,44 @@ export default function InventoryPage() {
                 Garment image <span className="font-normal text-[#344552]/70">(optional, one image)</span>
                 {imagePreview ? (
                   <div className="overflow-hidden rounded-sm border border-[#A6B7C5]">
-                    <div className="aspect-[4/3] overflow-hidden bg-[#DCD8D2]">
+                    <div
+                      className="aspect-[4/3] cursor-grab touch-none overflow-hidden bg-[#DCD8D2] active:cursor-grabbing"
+                      onPointerDown={handleImagePointerDown}
+                      onPointerMove={handleImagePointerMove}
+                      onPointerUp={handleImagePointerUp}
+                      onPointerCancel={handleImagePointerUp}
+                      onWheel={handleImageWheel}
+                      onDoubleClick={() => {
+                        setImageZoom(1);
+                        setImagePositionX(50);
+                        setImagePositionY(50);
+                      }}
+                    >
                       <img
                         src={imagePreview}
                         alt="Garment preview"
-                        className="h-full w-full object-cover"
+                        draggable={false}
+                        className="h-full w-full select-none object-cover"
                         style={{ transform: `scale(${imageZoom})`, objectPosition: `${imagePositionX}% ${imagePositionY}%` }}
                       />
                     </div>
-                    <div className="grid gap-3 px-3 py-3">
-                      <label className="flex items-center gap-3 text-xs font-normal">
-                        Zoom
-                        <input type="range" min="1" max="2.5" step="0.05" value={imageZoom} onChange={(event) => setImageZoom(Number(event.target.value))} className="min-w-0 flex-1" />
-                      </label>
-                      <label className="flex items-center gap-3 text-xs font-normal">
-                        Horizontal
-                        <input type="range" min="0" max="100" value={imagePositionX} onChange={(event) => setImagePositionX(Number(event.target.value))} className="min-w-0 flex-1" />
-                      </label>
-                      <label className="flex items-center gap-3 text-xs font-normal">
-                        Vertical
-                        <input type="range" min="0" max="100" value={imagePositionY} onChange={(event) => setImagePositionY(Number(event.target.value))} className="min-w-0 flex-1" />
-                      </label>
+                    <div className="flex items-center justify-between px-3 py-2 text-xs font-normal text-[#344552]/70">
+                      <span>Drag to reposition · Use trackpad or mouse wheel to zoom</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageZoom(1);
+                          setImagePositionX(50);
+                          setImagePositionY(50);
+                        }}
+                        className="underline underline-offset-4"
+                      >
+                        Reset
+                      </button>
+                      <button type="button" onClick={removeImage} className="text-[#663540] underline underline-offset-4">
+                        Remove image
+                      </button>
                     </div>
-                    <button type="button" onClick={removeImage} className="w-full px-3 py-2 text-left text-sm text-[#663540] underline underline-offset-4">
-                      Remove image
-                    </button>
                   </div>
                 ) : (
                   <label className="flex aspect-[4/3] cursor-pointer items-center justify-center rounded-sm border border-dashed border-[#A6B7C5] bg-white text-sm text-[#344552]/70">
@@ -566,6 +640,7 @@ export default function InventoryPage() {
                       value={imageUrl}
                       onChange={(event) => {
                         setImageUrl(event.target.value);
+                        setImagePath(null);
                         setImagePreview(event.target.value);
                       }}
                       type="url"
@@ -583,6 +658,11 @@ export default function InventoryPage() {
               >
                 {submitting ? (editingId ? "Updating item…" : "Adding item…") : (editingId ? "Save changes" : "Add to inventory")}
               </button>
+              {message?.type === "error" && (
+                <p role="alert" className="rounded-sm border border-[#663540]/30 bg-[#663540]/5 px-3 py-3 text-sm text-[#663540]">
+                  {message.text}
+                </p>
+              )}
             </form>
           </aside>
         </div>
