@@ -42,7 +42,7 @@ export async function GET(request: Request) {
 
     if (!response.ok) {
       return NextResponse.json(
-        { error: `The product page returned HTTP ${response.status}.` },
+        { error: "This product page didn’t allow us to find its photo." },
         { status: 422 },
       );
     }
@@ -51,7 +51,7 @@ export async function GET(request: Request) {
 
     const metaPatterns = [
       /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)['"]/gi,
-      /<meta[^>]+content=["']([^"']+)['"][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/gi,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/gi,
     ];
 
     let imageUrl: string | null = null;
@@ -66,14 +66,21 @@ export async function GET(request: Request) {
 
     if (!imageUrl) {
       return NextResponse.json(
-        { error: "No product image was found. Try uploading or pasting an image URL." },
+        { error: "No product photo was found. Try uploading or pasting a photo link." },
         { status: 404 },
       );
     }
 
     return NextResponse.json({ imageUrl });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not load the product page.";
-    return NextResponse.json({ error: message }, { status: 502 });
+    const timeout = error instanceof Error && error.name === "TimeoutError";
+    return NextResponse.json(
+      {
+        error: timeout
+          ? "That product page took too long to respond. Try again or use a photo from your device."
+          : "We couldn’t reach that product page. Try again or use a photo from your device.",
+      },
+      { status: 502 },
+    );
   }
 }
