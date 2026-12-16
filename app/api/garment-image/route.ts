@@ -8,6 +8,30 @@ function absoluteImageUrl(value: string, pageUrl: URL) {
   }
 }
 
+function uniqueImageUrls(values: Array<string | null>, pageUrl: URL) {
+  const seen = new Set<string>();
+  const images: string[] = [];
+
+  for (const value of values) {
+    if (!value) continue;
+    const absoluteUrl = absoluteImageUrl(value.trim().replaceAll("&amp;", "&"), pageUrl);
+    if (!absoluteUrl) continue;
+
+    const url = new URL(absoluteUrl);
+    if (!["http:", "https:"].includes(url.protocol)) continue;
+
+    const normalized = url.toString();
+    if (seen.has(normalized)) continue;
+    if (/logo|icon|sprite|avatar|placeholder|blank/i.test(normalized)) continue;
+
+    seen.add(normalized);
+    images.push(normalized);
+    if (images.length >= 12) break;
+  }
+
+  return images;
+}
+
 export async function GET(request: Request) {
   const requestedUrl = new URL(request.url).searchParams.get("url")?.trim();
 
@@ -48,30 +72,44 @@ export async function GET(request: Request) {
     }
 
     const html = await response.text();
+    const found: Array<string | null> = [];
 
-    const metaPatterns = [
-      /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)['"]/gi,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/gi,
-    ];
+    const metaPattern = /<meta[^>]+(?:property|name)=["']([^"']+)["'][^>]+content=["']([^"']+)["'][^>]*>/gi;
+    for (const match of html.matchAll(metaPattern)) {
+      if (/^(og:image|twitter:image|og:image:url)$/i.test(match[1])) found.push(match[2]);
+    }
 
-    let imageUrl: string | null = null;
+    const reverseMetaPattern = /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']([^"']+)["'][^>]*>/gi;
+    for (const match of html.matchAll(reverseMetaPattern)) {
+      if (/^(og:image|twitter:image|og:image:url)$/i.test(match[2])) found.push(match[1]);
+    }
 
-    for (const pattern of metaPatterns) {
-      const match = pattern.exec(html);
-      if (match?.[1]) {
-        imageUrl = absoluteImageUrl(match[1].replaceAll("&amp;", "&"), pageUrl);
-        if (imageUrl) break;
+    for (const script of html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        const parsed = JSON.parse(script[1]);
+        const records = Array.isArray(parsed) ? parsed : [parsed];
+        for (const record of records) {
+          const candidates = [record?.image, record?.thumbnailUrl, record?.image?.url, ...(Array.isArray(record?.image) ? record.image : [])];
+          found.push(...candidates.map((candidate) => typeof candidate === "string" ? candidate : null));
+        }
+      } catch {
+        // Some retailers embed JSON-LD with trailing or unusual formatting.
       }
     }
 
-    if (!imageUrl) {
+    const imagePattern = /<img[^>]+(?:src|data-src|data-original)=["']([^"']+)["'][^>]*>/gi;
+    for (const match of html.matchAll(imagePattern)) found.push(match[1]);
+
+    const imageUrls = uniqueImageUrls(found, pageUrl);
+
+    if (imageUrls.length === 0) {
       return NextResponse.json(
         { error: "No product photo was found. Try uploading or pasting a photo link." },
         { status: 404 },
       );
     }
 
-    return NextResponse.json({ imageUrl });
+    return NextResponse.json({ imageUrls, imageUrl: imageUrls[0] });
   } catch (error) {
     const timeout = error instanceof Error && error.name === "TimeoutError";
     return NextResponse.json(
