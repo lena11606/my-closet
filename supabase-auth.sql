@@ -14,7 +14,10 @@ create table if not exists public.clothing_items (
   image_path text,
   created_at timestamptz not null default now(),
   category text,
-  subcategory text
+  subcategory text,
+  image_zoom double precision not null default 1,
+  image_position_x double precision not null default 50,
+  image_position_y double precision not null default 50
 );
 
 alter table public.clothing_items
@@ -28,7 +31,10 @@ alter table public.clothing_items
   add column if not exists image_path text,
   add column if not exists created_at timestamptz default now(),
   add column if not exists category text,
-  add column if not exists subcategory text;
+  add column if not exists subcategory text,
+  add column if not exists image_zoom double precision not null default 1,
+  add column if not exists image_position_x double precision not null default 50,
+  add column if not exists image_position_y double precision not null default 50;
 
 alter table public.clothing_items enable row level security;
 
