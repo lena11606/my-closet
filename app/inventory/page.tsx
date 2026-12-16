@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
+import AccountMenu from "@/app/account-menu";
 import {
   wardrobeCategories,
   wardrobeCategoryLabels,
@@ -18,6 +19,9 @@ type ClothingItem = {
   link: string;
   image_url: string | null;
   image_path: string | null;
+  image_zoom: number | null;
+  image_position_x: number | null;
+  image_position_y: number | null;
   category: WardrobeCategory | null;
   subcategory: string | null;
 };
@@ -42,6 +46,9 @@ export default function InventoryPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [imageZoom, setImageZoom] = useState(1);
+  const [imagePositionX, setImagePositionX] = useState(50);
+  const [imagePositionY, setImagePositionY] = useState(50);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   async function loadItems() {
@@ -91,6 +98,12 @@ export default function InventoryPage() {
     return () => document.removeEventListener("keydown", handleEscape);
   }, [drawerOpen]);
 
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
   function resetDrawer() {
     setEditingId(null);
     setBrand("");
@@ -103,6 +116,9 @@ export default function InventoryPage() {
     setImagePath(null);
     setImagePreview("");
     setImage(null);
+    setImageZoom(1);
+    setImagePositionX(50);
+    setImagePositionY(50);
   }
 
   function openAddDrawer() {
@@ -123,6 +139,9 @@ export default function InventoryPage() {
     setImagePath(item.image_path || null);
     setImage(null);
     setImagePreview(item.image_url || "");
+    setImageZoom(item.image_zoom || 1);
+    setImagePositionX(item.image_position_x ?? 50);
+    setImagePositionY(item.image_position_y ?? 50);
     setMessage(null);
     setDrawerOpen(true);
   }
@@ -242,6 +261,9 @@ export default function InventoryPage() {
         image_path: nextImagePath,
         category,
         subcategory: subcategory || null,
+        image_zoom: imageZoom,
+        image_position_x: imagePositionX,
+        image_position_y: imagePositionY,
       };
 
       const result = editingId
@@ -316,9 +338,7 @@ export default function InventoryPage() {
           <nav className="flex items-center gap-5 text-sm">
             <Link href="/" className="text-[#344552]">Today</Link>
             <Link href="/inventory" className="font-medium underline underline-offset-4">Wardrobe</Link>
-            <form action="/auth/signout" method="post">
-              <button type="submit" className="text-[#663540]">Sign out</button>
-            </form>
+            <AccountMenu />
           </nav>
         </div>
       </header>
@@ -342,16 +362,16 @@ export default function InventoryPage() {
         </div>
 
         {message && (
-          <p
+          <div
             role="status"
-            className={`mb-5 rounded border px-4 py-3 text-sm ${
+            className={`fixed right-5 top-20 z-50 max-w-sm rounded-sm border px-4 py-3 text-sm shadow-lg ${
               message.type === "success"
                 ? "border-[#A6B7C5] bg-[#F7F5EE] text-[#344552]"
                 : "border-[#663540] bg-[#F7F5EE] text-[#663540]"
             }`}
           >
             {message.text}
-          </p>
+          </div>
         )}
 
         <div className="mb-5 max-w-md">
@@ -400,7 +420,15 @@ export default function InventoryPage() {
               <li key={item.id} className="overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
                 <div className="aspect-[4/3] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
                   {item.image_url ? (
-                    <img src={item.image_url} alt={`${item.brand} ${item.type}`} className="h-full w-full object-cover" />
+                    <img
+                      src={item.image_url}
+                      alt={`${item.brand} ${item.type}`}
+                      className="h-full w-full object-cover"
+                      style={{
+                        transform: `scale(${item.image_zoom || 1})`,
+                        objectPosition: `${item.image_position_x ?? 50}% ${item.image_position_y ?? 50}%`,
+                      }}
+                    />
                   ) : (
                     <div className="flex h-full items-end p-4">
                       <span className="text-xs uppercase tracking-[0.16em] text-[#344552]/70">{item.type}</span>
@@ -470,10 +498,6 @@ export default function InventoryPage() {
                 Brand
                 <input value={brand} onChange={(event) => setBrand(event.target.value)} required placeholder="e.g. COS" className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]" />
               </label>
-              <label className="flex flex-col gap-2 text-sm font-medium">
-                Type
-                <input value={type} onChange={(event) => setType(event.target.value)} required placeholder="e.g. Jacket" className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]" />
-              </label>
               <div className="grid grid-cols-2 gap-4">
                 <label className="flex flex-col gap-2 text-sm font-medium">
                   Category
@@ -531,7 +555,28 @@ export default function InventoryPage() {
                 Garment image <span className="font-normal text-[#344552]/70">(optional, one image)</span>
                 {imagePreview ? (
                   <div className="overflow-hidden rounded-sm border border-[#A6B7C5]">
-                    <img src={imagePreview} alt="Garment preview" className="aspect-[4/3] w-full object-cover" />
+                    <div className="aspect-[4/3] overflow-hidden bg-[#DCD8D2]">
+                      <img
+                        src={imagePreview}
+                        alt="Garment preview"
+                        className="h-full w-full object-cover"
+                        style={{ transform: `scale(${imageZoom})`, objectPosition: `${imagePositionX}% ${imagePositionY}%` }}
+                      />
+                    </div>
+                    <div className="grid gap-3 px-3 py-3">
+                      <label className="flex items-center gap-3 text-xs font-normal">
+                        Zoom
+                        <input type="range" min="1" max="2.5" step="0.05" value={imageZoom} onChange={(event) => setImageZoom(Number(event.target.value))} className="min-w-0 flex-1" />
+                      </label>
+                      <label className="flex items-center gap-3 text-xs font-normal">
+                        Horizontal
+                        <input type="range" min="0" max="100" value={imagePositionX} onChange={(event) => setImagePositionX(Number(event.target.value))} className="min-w-0 flex-1" />
+                      </label>
+                      <label className="flex items-center gap-3 text-xs font-normal">
+                        Vertical
+                        <input type="range" min="0" max="100" value={imagePositionY} onChange={(event) => setImagePositionY(Number(event.target.value))} className="min-w-0 flex-1" />
+                      </label>
+                    </div>
                     <button type="button" onClick={removeImage} className="w-full px-3 py-2 text-left text-sm text-[#663540] underline underline-offset-4">
                       Remove image
                     </button>
