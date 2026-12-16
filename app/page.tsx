@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AccountMenu from "./account-menu";
 
 const closetLooks = [
 	{ title: "Relaxed elegance", note: "For the office", tone: "bg-[#DCD8D2]" },
@@ -30,13 +31,7 @@ export default function Home() {
 						>
 							Inspiration
 						</Link>
-						<Link
-							href="/login"
-							aria-label="Account"
-							className="flex h-8 w-8 items-center justify-center rounded-full border border-[#344552] bg-[#F7F5EE] text-xs"
-						>
-							CN
-						</Link>
+						<AccountMenu />
 					</nav>
 				</div>
 			</header>
