@@ -29,7 +29,6 @@ type ClothingItem = {
 export default function InventoryPage() {
   const [items, setItems] = useState<ClothingItem[]>([]);
   const [brand, setBrand] = useState("");
-  const [type, setType] = useState("");
   const [category, setCategory] = useState<WardrobeCategory>("tops");
   const [subcategory, setSubcategory] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<WardrobeCategory | "all">("all");
@@ -44,12 +43,12 @@ export default function InventoryPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
   const [imagePositionX, setImagePositionX] = useState(50);
   const [imagePositionY, setImagePositionY] = useState(50);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ClothingItem | null>(null);
 
   async function loadItems() {
     const {
@@ -107,7 +106,6 @@ export default function InventoryPage() {
   function resetDrawer() {
     setEditingId(null);
     setBrand("");
-    setType("");
     setCategory("tops");
     setSubcategory("");
     setColor("");
@@ -130,8 +128,7 @@ export default function InventoryPage() {
   function openEditDrawer(item: ClothingItem) {
     setEditingId(item.id);
     setBrand(item.brand);
-    setType(item.type);
-    setCategory(item.category || "tops");
+    setCategory(item.category || inferCategory(item.subcategory || item.type));
     setSubcategory(item.subcategory || item.type || "");
     setColor(item.color || "");
     setLink(item.link || "");
@@ -184,7 +181,6 @@ export default function InventoryPage() {
       setImageUrl(data.imageUrl);
       setImage(null);
       setImagePreview(data.imageUrl);
-      setMessage({ type: "success", text: "Product image found. Review it before saving." });
     } catch (error) {
       setMessage({
         type: "error",
@@ -253,7 +249,7 @@ export default function InventoryPage() {
 
       const values = {
         brand: brand.trim(),
-        type: subcategory.trim() || type.trim(),
+        type: subcategory.trim(),
         size: size.trim(),
         color: color.trim(),
         link: link.trim(),
@@ -278,13 +274,9 @@ export default function InventoryPage() {
 
       if (result.error) throw result.error;
 
-      const savedAsEdit = editingId !== null;
       resetDrawer();
       setDrawerOpen(false);
-      setMessage({
-        type: "success",
-        text: savedAsEdit ? "Item updated." : "Item added to inventory!",
-      });
+      setDeleteTarget(null);
       await loadItems();
     } catch (error) {
       console.error(error);
@@ -321,14 +313,13 @@ export default function InventoryPage() {
       setMessage({ type: "error", text: "Error deleting item. Please try again." });
       return;
     }
-    setMessage({ type: "success", text: "Item removed from inventory." });
-    loadItems();
+    setDeleteTarget(null);
+    await loadItems();
   }
 
-  const filteredItems = items.filter((item) => {
-    const searchable = `${item.brand} ${item.type} ${item.category || ""} ${item.subcategory || ""} ${item.size} ${item.color}`.toLowerCase();
-    return searchable.includes(search.toLowerCase().trim());
-  }).filter(item => categoryFilter === "all" || item.category === categoryFilter);
+  const filteredItems = items.filter(
+    (item) => categoryFilter === "all" || item.category === categoryFilter,
+  );
 
   return (
     <main className="min-h-screen bg-[#DCE7F0] text-[#292D31]">
@@ -361,32 +352,7 @@ export default function InventoryPage() {
           </button>
         </div>
 
-        {message && (
-          <div
-            role="status"
-            className={`fixed right-5 top-20 z-50 max-w-sm rounded-sm border px-4 py-3 text-sm shadow-lg ${
-              message.type === "success"
-                ? "border-[#A6B7C5] bg-[#F7F5EE] text-[#344552]"
-                : "border-[#663540] bg-[#F7F5EE] text-[#663540]"
-            }`}
-          >
-            {message.text}
-          </div>
-        )}
-
         <div className="mb-5 max-w-md">
-          <label htmlFor="inventory-search" className="sr-only">Search inventory</label>
-          <input
-            id="inventory-search"
-            type="search"
-            placeholder="Search brand, type, size, or color"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="w-full rounded border border-[#A6B7C5] bg-[#F7F5EE] px-4 py-3 text-sm outline-none focus:border-[#344552]"
-          />
-        </div>
-
-        <div className="mb-8 max-w-md">
           <label htmlFor="category-filter" className="mb-2 block text-sm font-medium">Category</label>
           <select
             id="category-filter"
@@ -456,7 +422,7 @@ export default function InventoryPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDelete(item)}
+                        onClick={() => setDeleteTarget(item)}
                         aria-label={`Delete ${item.brand} ${item.type}`}
                         className="text-xs text-[#663540] underline underline-offset-4"
                       >
@@ -621,6 +587,45 @@ export default function InventoryPage() {
           </aside>
         </div>
       )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+          <div className="w-full max-w-sm rounded-lg bg-white p-6 shadow-lg">
+            <h3 className="mb-4 text-lg font-semibold text-[#292D31]">Confirm deletion</h3>
+            <p className="mb-6 text-sm text-[#292D31]/80">
+              Are you sure you want to remove{" "}
+              <span className="font-medium">{`${deleteTarget.brand} ${deleteTarget.type}`}</span>
+              ? This action cannot be undone.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="w-full rounded bg-[#DCD8D2] px-4 py-2 text-sm font-medium text-[#292D31] transition-colors hover:bg-[#C6B2A6]"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleDelete(deleteTarget)}
+                className="w-full rounded bg-[#663540] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#A6393D]"
+              >
+                Delete item
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
+}
+
+function inferCategory(value: string): WardrobeCategory {
+  const normalized = value.toLowerCase();
+
+  for (const categoryKey of Object.keys(wardrobeCategories) as WardrobeCategory[]) {
+    if (wardrobeCategories[categoryKey].some((option) => normalized.includes(option))) {
+      return categoryKey;
+    }
+  }
+
+  return "other";
 }
