@@ -63,7 +63,7 @@ export default async function OAuthConsentPage({
     <main className="min-h-screen bg-[#DCE7F0] px-6 py-16 text-[#292D31]">
       <section className="mx-auto max-w-lg rounded-sm border border-[#A6B7C5] bg-[#F7F5EE] p-8 shadow-sm">
         <p className="text-xs font-medium uppercase tracking-[0.22em] text-[#344552]">
-          My Closet authorization
+          my closet authorization
         </p>
         <h1 className="mt-3 font-serif text-4xl">
           Allow {authorization.client.name} to access your account?

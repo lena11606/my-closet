@@ -3,6 +3,11 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
+import {
+  wardrobeCategories,
+  wardrobeCategoryLabels,
+  type WardrobeCategory,
+} from "@/lib/wardrobe-taxonomy";
 
 type ClothingItem = {
   id: string;
@@ -13,12 +18,17 @@ type ClothingItem = {
   link: string;
   image_url: string | null;
   image_path: string | null;
+  category: WardrobeCategory | null;
+  subcategory: string | null;
 };
 
 export default function InventoryPage() {
   const [items, setItems] = useState<ClothingItem[]>([]);
   const [brand, setBrand] = useState("");
   const [type, setType] = useState("");
+  const [category, setCategory] = useState<WardrobeCategory>("tops");
+  const [subcategory, setSubcategory] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<WardrobeCategory | "all">("all");
   const [size, setSize] = useState("");
   const [color, setColor] = useState("");
   const [link, setLink] = useState("");
@@ -85,7 +95,8 @@ export default function InventoryPage() {
     setEditingId(null);
     setBrand("");
     setType("");
-    setSize("");
+    setCategory("tops");
+    setSubcategory("");
     setColor("");
     setLink("");
     setImageUrl("");
@@ -104,7 +115,8 @@ export default function InventoryPage() {
     setEditingId(item.id);
     setBrand(item.brand);
     setType(item.type);
-    setSize(item.size);
+    setCategory(item.category || "tops");
+    setSubcategory(item.subcategory || item.type || "");
     setColor(item.color || "");
     setLink(item.link || "");
     setImageUrl(item.image_url || "");
@@ -175,8 +187,8 @@ export default function InventoryPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!brand.trim() || !type.trim() || !size.trim()) {
-      setMessage({ type: "error", text: "Brand, Type, and Size are required." });
+    if (!brand.trim() || !subcategory.trim() || !size.trim()) {
+      setMessage({ type: "error", text: "Brand, subcategory, and Size are required." });
       return;
     }
 
@@ -222,12 +234,14 @@ export default function InventoryPage() {
 
       const values = {
         brand: brand.trim(),
-        type: type.trim(),
+        type: subcategory.trim() || type.trim(),
         size: size.trim(),
         color: color.trim(),
         link: link.trim(),
         image_url: nextImageUrl,
         image_path: nextImagePath,
+        category,
+        subcategory: subcategory || null,
       };
 
       const result = editingId
@@ -290,15 +304,15 @@ export default function InventoryPage() {
   }
 
   const filteredItems = items.filter((item) => {
-    const searchable = `${item.brand} ${item.type} ${item.size} ${item.color}`.toLowerCase();
+    const searchable = `${item.brand} ${item.type} ${item.category || ""} ${item.subcategory || ""} ${item.size} ${item.color}`.toLowerCase();
     return searchable.includes(search.toLowerCase().trim());
-  });
+  }).filter(item => categoryFilter === "all" || item.category === categoryFilter);
 
   return (
     <main className="min-h-screen bg-[#DCE7F0] text-[#292D31]">
       <header className="border-b border-[#A6B7C5]/60 bg-[#F7F5EE]/90">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 lg:px-8">
-          <Link href="/" className="font-serif text-xl font-semibold italic">Closet Notes.</Link>
+          <Link href="/" className="font-serif text-xl font-semibold italic">my closet</Link>
           <nav className="flex items-center gap-5 text-sm">
             <Link href="/" className="text-[#344552]">Today</Link>
             <Link href="/inventory" className="font-medium underline underline-offset-4">Wardrobe</Link>
@@ -352,6 +366,21 @@ export default function InventoryPage() {
           />
         </div>
 
+        <div className="mb-8 max-w-md">
+          <label htmlFor="category-filter" className="mb-2 block text-sm font-medium">Category</label>
+          <select
+            id="category-filter"
+            value={categoryFilter}
+            onChange={(event) => setCategoryFilter(event.target.value as WardrobeCategory | "all")}
+            className="w-full rounded border border-[#A6B7C5] bg-[#F7F5EE] px-4 py-3 text-sm outline-none focus:border-[#344552]"
+          >
+            <option value="all">All categories</option>
+            {(Object.keys(wardrobeCategoryLabels) as WardrobeCategory[]).map((categoryKey) => (
+              <option key={categoryKey} value={categoryKey}>{wardrobeCategoryLabels[categoryKey]}</option>
+            ))}
+          </select>
+        </div>
+
         {loading ? (
           <p className="py-16 text-center text-sm text-[#344552]/70">Loading your wardrobe…</p>
         ) : filteredItems.length === 0 ? (
@@ -382,7 +411,11 @@ export default function InventoryPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2 className="truncate font-medium">{item.brand}</h2>
-                      <p className="mt-1 text-sm text-[#344552]/80">{item.type} · Size {item.size}</p>
+                      <p className="mt-1 text-sm text-[#344552]/80">
+                        {item.category ? wardrobeCategoryLabels[item.category] : "uncategorized"}
+                        {item.subcategory ? ` · ${item.subcategory}` : item.type ? ` · ${item.type}` : ""}
+                        {` · Size ${item.size}`}
+                      </p>
                       {item.color && <p className="mt-1 text-sm text-[#344552]/70">{item.color}</p>}
                     </div>
                     <div className="flex flex-none gap-3">
@@ -441,6 +474,37 @@ export default function InventoryPage() {
                 Type
                 <input value={type} onChange={(event) => setType(event.target.value)} required placeholder="e.g. Jacket" className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]" />
               </label>
+              <div className="grid grid-cols-2 gap-4">
+                <label className="flex flex-col gap-2 text-sm font-medium">
+                  Category
+                  <select
+                    value={category}
+                    onChange={(event) => {
+                      setCategory(event.target.value as WardrobeCategory);
+                      setSubcategory("");
+                    }}
+                    className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]"
+                  >
+                    {(Object.keys(wardrobeCategoryLabels) as WardrobeCategory[]).map((categoryKey) => (
+                      <option key={categoryKey} value={categoryKey}>{wardrobeCategoryLabels[categoryKey]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-2 text-sm font-medium">
+                  Subcategory
+                  <select
+                    value={subcategory}
+                    onChange={(event) => setSubcategory(event.target.value)}
+                    required
+                    className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]"
+                  >
+                    <option value="">Choose one</option>
+                    {wardrobeCategories[category].map((option) => (
+                      <option key={option} value={option}>{option}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <label className="flex flex-col gap-2 text-sm font-medium">
                   Size

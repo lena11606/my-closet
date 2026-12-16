@@ -12,7 +12,9 @@ create table if not exists public.clothing_items (
   link text,
   image_url text,
   image_path text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  category text,
+  subcategory text
 );
 
 alter table public.clothing_items
@@ -24,7 +26,9 @@ alter table public.clothing_items
   add column if not exists link text,
   add column if not exists image_url text,
   add column if not exists image_path text,
-  add column if not exists created_at timestamptz default now();
+  add column if not exists created_at timestamptz default now(),
+  add column if not exists category text,
+  add column if not exists subcategory text;
 
 alter table public.clothing_items enable row level security;
 

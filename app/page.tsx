@@ -16,7 +16,7 @@ export default function Home() {
 						href="/"
 						className="font-serif text-xl font-semibold italic"
 					>
-						Closet Notes.
+						my closet
 					</Link>
 					<nav className="flex items-center gap-5 text-sm">
 						<Link

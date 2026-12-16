@@ -137,7 +137,7 @@ function LoginPage() {
       <div className="mx-auto max-w-md">
         <header className="mb-10 text-center">
           <p className="mb-3 text-xs font-medium uppercase tracking-[0.28em] text-[#663540]">
-            My Closet
+            my closet
           </p>
           <h1 className="font-serif text-4xl leading-tight">
             {mode === "signin" ? "Welcome back" : "Create your account"}
@@ -269,7 +269,7 @@ function LoginPage() {
         </form>
 
         <p className="mt-6 text-center text-sm text-[#A5A9B0]">
-          {mode === "signin" ? "New to My Closet?" : "Already have an account?"}{" "}
+          {mode === "signin" ? "New to my closet?" : "Already have an account?"}{" "}
           <button
             type="button"
             onClick={() => {
