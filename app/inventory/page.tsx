@@ -29,7 +29,7 @@ type ClothingItem = {
 export default function InventoryPage() {
   const [items, setItems] = useState<ClothingItem[]>([]);
   const [brand, setBrand] = useState("");
-  const [category, setCategory] = useState<WardrobeCategory>("tops");
+  const [category, setCategory] = useState<WardrobeCategory | "">("");
   const [subcategory, setSubcategory] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<WardrobeCategory | "all">("all");
   const [size, setSize] = useState("");
@@ -99,10 +99,24 @@ export default function InventoryPage() {
     return () => document.removeEventListener("keydown", handleEscape);
   }, [drawerOpen]);
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+
+    function onPaste(event: ClipboardEvent) {
+      const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith("image/"));
+      if (!file) return;
+      event.preventDefault();
+      handleImageFile(file);
+    }
+
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [drawerOpen]);
+
   function resetDrawer() {
     setEditingId(null);
     setBrand("");
-    setCategory("tops");
+    setCategory("");
     setSubcategory("");
     setColor("");
     setLink("");
@@ -252,8 +266,8 @@ export default function InventoryPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!brand.trim() || !subcategory.trim() || !size.trim()) {
-      setMessage({ type: "error", text: "Brand, subcategory, and Size are required." });
+    if (!brand.trim() || !category || !subcategory.trim() || !size.trim()) {
+      setMessage({ type: "error", text: "Brand, category, subcategory, and size are required." });
       return;
     }
 
@@ -455,7 +469,7 @@ export default function InventoryPage() {
             )}
           </div>
         ) : (
-          <ul className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          <ul className="grid grid-cols-2 gap-2 min-[560px]:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
             {filteredItems.map((item) => (
               <li key={item.id} className="overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
                 <div className="aspect-[3/4] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
@@ -475,7 +489,7 @@ export default function InventoryPage() {
                     </div>
                   )}
                 </div>
-                <div className="p-4">
+                <div className="p-2.5 sm:p-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2 className="truncate font-medium">{item.brand}</h2>
@@ -544,11 +558,13 @@ export default function InventoryPage() {
                   <select
                     value={category}
                     onChange={(event) => {
-                      setCategory(event.target.value as WardrobeCategory);
+                      setCategory(event.target.value as WardrobeCategory | "");
                       setSubcategory("");
                     }}
+                    required
                     className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]"
                   >
+                    <option value="">Choose one</option>
                     {(Object.keys(wardrobeCategoryLabels) as WardrobeCategory[]).map((categoryKey) => (
                       <option key={categoryKey} value={categoryKey}>{wardrobeCategoryLabels[categoryKey]}</option>
                     ))}
@@ -563,10 +579,10 @@ export default function InventoryPage() {
                     className="rounded border border-[#DCD8D2] bg-white px-3 py-3 text-sm outline-none focus:border-[#344552]"
                   >
                     <option value="">Choose one</option>
-                    {!((wardrobeCategories[category] as readonly string[]).includes(subcategory)) && subcategory && (
+                    {category && !((wardrobeCategories[category] as readonly string[]).includes(subcategory)) && subcategory && (
                       <option value={subcategory}>{subcategory}</option>
                     )}
-                    {wardrobeCategories[category].map((option) => (
+                    {category && wardrobeCategories[category].map((option) => (
                       <option key={option} value={option}>{option}</option>
                     ))}
                   </select>
@@ -595,7 +611,10 @@ export default function InventoryPage() {
                 {extractingImage ? "Finding product image…" : "Find image from product link"}
               </button>
               <div className="flex flex-col gap-2 text-sm font-medium">
-                Garment image <span className="font-normal text-[#344552]/70">(optional, one image)</span>
+                <div className="flex items-center justify-between gap-3">
+                  <span>Garment image <span className="font-normal text-[#344552]/70">(optional, one image)</span></span>
+                  <span className="text-xs font-normal text-[#344552]/60">Paste an image with ⌘V / Ctrl-V</span>
+                </div>
                 {imagePreview ? (
                   <div className="overflow-hidden rounded-sm border border-[#A6B7C5]">
                     <div
