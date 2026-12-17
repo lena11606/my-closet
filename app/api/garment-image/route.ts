@@ -105,6 +105,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Local URLs cannot be checked for product images." }, { status: 400 });
   }
 
+  if (/\.(jpg|jpeg|png|webp|avif)(?:$|\?)/i.test(pageUrl.pathname + pageUrl.search) && isLikelyProductImage(pageUrl.toString())) {
+    return NextResponse.json({ imageUrls: [pageUrl.toString()], imageUrl: pageUrl.toString() });
+  }
+
   try {
     const response = await fetch(pageUrl.toString(), {
       redirect: "follow",

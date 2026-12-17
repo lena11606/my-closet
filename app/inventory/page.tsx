@@ -127,6 +127,7 @@ export default function InventoryPage() {
     setBrand(item.brand);
     setCategory(item.category || inferCategory(item.subcategory || item.type));
     setSubcategory(item.subcategory || item.type || "");
+    setSize(item.size || "");
     setColor(item.color || "");
     setLink(item.link || "");
     setImageUrl(item.image_url || "");
@@ -188,10 +189,13 @@ export default function InventoryPage() {
       setImagePath(null);
       setImage(null);
       setImagePreview(candidates[0]);
-    } catch {
+    } catch (error) {
       setMessage({
         type: "error",
-        text: "We couldn’t find a photo at that link. Try another product link, upload a photo, or paste a direct image link.",
+        text:
+          error instanceof Error
+            ? error.message
+            : "We couldn’t find a photo at that link. Try another product link, upload a photo, or paste a direct image link.",
       });
     } finally {
       setExtractingImage(false);
@@ -454,7 +458,7 @@ export default function InventoryPage() {
           <ul className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {filteredItems.map((item) => (
               <li key={item.id} className="overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
-                <div className="aspect-[4/3] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
+                <div className="aspect-[3/4] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
                   {item.image_url ? (
                     <img
                       src={item.image_url}
@@ -595,7 +599,7 @@ export default function InventoryPage() {
                 {imagePreview ? (
                   <div className="overflow-hidden rounded-sm border border-[#A6B7C5]">
                     <div
-                      className="aspect-[4/3] cursor-grab touch-none overflow-hidden bg-[#DCD8D2] active:cursor-grabbing"
+                      className="aspect-[3/4] cursor-grab touch-none overflow-hidden bg-[#DCD8D2] active:cursor-grabbing"
                       onPointerDown={handleImagePointerDown}
                       onPointerMove={handleImagePointerMove}
                       onPointerUp={handleImagePointerUp}
@@ -634,7 +638,7 @@ export default function InventoryPage() {
                     </div>
                   </div>
                 ) : (
-                  <label className="flex aspect-[4/3] cursor-pointer items-center justify-center rounded-sm border border-dashed border-[#A6B7C5] bg-white text-sm text-[#344552]/70">
+                  <label className="flex aspect-[3/4] cursor-pointer items-center justify-center rounded-sm border border-dashed border-[#A6B7C5] bg-white text-sm text-[#344552]/70">
                     Choose image
                     <input
                       type="file"
@@ -681,7 +685,7 @@ export default function InventoryPage() {
                           setImagePositionX(50);
                           setImagePositionY(50);
                         }}
-                        className={`aspect-square overflow-hidden rounded-sm border-2 bg-[#DCD8D2] ${imagePreview === candidate ? "border-[#344552]" : "border-transparent"}`}
+                        className={`aspect-[3/4] overflow-hidden rounded-sm border-2 bg-[#DCD8D2] ${imagePreview === candidate ? "border-[#344552]" : "border-transparent"}`}
                         aria-label={`Use product photo ${index + 1}`}
                         aria-pressed={imagePreview === candidate}
                       >
