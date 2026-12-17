@@ -666,8 +666,8 @@ export default function InventoryPage() {
 
               {productImageUrls.length > 1 && (
                 <div className="flex flex-col gap-2">
-                  <p className="text-sm font-medium">Choose a product photo</p>
-                  <div className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-4" aria-label="Choose a product photo">
+                  <p className="text-sm font-medium">Choose a product photo <span className="font-normal text-[#344552]/70">({productImageUrls.length} found)</span></p>
+                  <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto pr-1 min-[400px]:grid-cols-4" aria-label="Choose a product photo">
                     {productImageUrls.map((candidate, index) => (
                       <button
                         key={candidate}
