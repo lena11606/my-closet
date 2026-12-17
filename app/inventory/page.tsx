@@ -7,6 +7,7 @@ import AccountMenu from "@/app/account-menu";
 import {
   wardrobeCategories,
   wardrobeCategoryLabels,
+  singularizeGarmentType,
   type WardrobeCategory,
 } from "@/lib/wardrobe-taxonomy";
 
@@ -48,9 +49,12 @@ export default function InventoryPage() {
   const [imageZoom, setImageZoom] = useState(1);
   const [imagePositionX, setImagePositionX] = useState(50);
   const [imagePositionY, setImagePositionY] = useState(50);
+  const [previewAspect, setPreviewAspect] = useState<{ src: string; ratio: number } | null>(null);
+  const [itemImageRatios, setItemImageRatios] = useState<Record<string, number>>({});
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClothingItem | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number; positionX: number; positionY: number } | null>(null);
+  const [generatingCutoutId, setGeneratingCutoutId] = useState<string | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; positionX: number; positionY: number; maxPanX: number; maxPanY: number } | null>(null);
 
   async function loadItems() {
     const {
@@ -137,10 +141,11 @@ export default function InventoryPage() {
   }
 
   function openEditDrawer(item: ClothingItem) {
+    const itemType = singularizeGarmentType(item.subcategory || item.type || "");
     setEditingId(item.id);
     setBrand(item.brand);
-    setCategory(item.category || inferCategory(item.subcategory || item.type));
-    setSubcategory(item.subcategory || item.type || "");
+    setCategory(item.category || inferCategory(itemType));
+    setSubcategory(itemType);
     setSize(item.size || "");
     setColor(item.color || "");
     setLink(item.link || "");
@@ -230,12 +235,21 @@ export default function InventoryPage() {
   }
 
   function handleImagePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const aspectRatio = previewAspect?.src === imagePreview ? previewAspect.ratio : bounds.width / bounds.height;
+    const maxPan = getMaxPanOffsets(bounds.width, bounds.height, aspectRatio, imageZoom);
+    if (maxPan.x === 0 && maxPan.y === 0) return;
+
+    event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragStartRef.current = {
       x: event.clientX,
       y: event.clientY,
       positionX: imagePositionX,
       positionY: imagePositionY,
+      maxPanX: maxPan.x,
+      maxPanY: maxPan.y,
     };
   }
 
@@ -243,9 +257,8 @@ export default function InventoryPage() {
     const start = dragStartRef.current;
     if (!start) return;
 
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const horizontalChange = ((event.clientX - start.x) / bounds.width) * 100;
-    const verticalChange = ((event.clientY - start.y) / bounds.height) * 100;
+    const horizontalChange = start.maxPanX === 0 ? 0 : ((event.clientX - start.x) / start.maxPanX) * 50;
+    const verticalChange = start.maxPanY === 0 ? 0 : ((event.clientY - start.y) / start.maxPanY) * 50;
 
     setImagePositionX(clamp(start.positionX - horizontalChange, 0, 100));
     setImagePositionY(clamp(start.positionY - verticalChange, 0, 100));
@@ -258,9 +271,61 @@ export default function InventoryPage() {
     dragStartRef.current = null;
   }
 
-  function handleImageWheel(event: React.WheelEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setImageZoom((current) => clamp(current - event.deltaY * 0.002, 1, 3));
+  async function createCutout(item: ClothingItem) {
+    setGeneratingCutoutId(item.id);
+    setMessage(null);
+    let uploadedPath: string | null = null;
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!user || !session?.access_token) throw new Error("Please sign in again before creating a cutout.");
+
+      const response = await fetch("/api/garment-cutout", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ itemId: item.id }),
+      });
+
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "The background could not be removed.");
+      }
+
+      const png = await response.blob();
+      const cutoutPath = `${user.id}/${item.id}/${crypto.randomUUID()}.png`;
+      uploadedPath = cutoutPath;
+      const { error: uploadError } = await supabase.storage
+        .from("garment-cutouts")
+        .upload(cutoutPath, png, { contentType: "image/png", upsert: false });
+      if (uploadError) throw uploadError;
+
+      const { data: cutoutUrl } = supabase.storage.from("garment-cutouts").getPublicUrl(cutoutPath);
+      const { error: insertError } = await supabase.from("garment_cutouts").insert({
+        user_id: user.id,
+        item_id: item.id,
+        source_image_url: item.image_url,
+        cutout_url: cutoutUrl.publicUrl,
+        cutout_path: cutoutPath,
+        description: response.headers.get("X-Cutout-Description"),
+        provider: response.headers.get("X-Cutout-Provider"),
+      });
+      if (insertError) throw insertError;
+
+      setMessage({ type: "success", text: `Transparent cutout created for ${item.brand} ${item.type}.` });
+    } catch (error) {
+      if (uploadedPath) await supabase.storage.from("garment-cutouts").remove([uploadedPath]);
+      console.error(error);
+      setMessage({
+        type: "error",
+        text: error instanceof Error ? error.message : "The cutout could not be saved. Please try again.",
+      });
+    } finally {
+      setGeneratingCutoutId(null);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -270,6 +335,7 @@ export default function InventoryPage() {
       setMessage({ type: "error", text: "Brand, category, subcategory, and size are required." });
       return;
     }
+    const normalizedSubcategory = singularizeGarmentType(subcategory);
 
     setSubmitting(true);
     setMessage(null);
@@ -313,14 +379,14 @@ export default function InventoryPage() {
 
       const values = {
         brand: brand.trim(),
-        type: subcategory.trim(),
+        type: normalizedSubcategory,
         size: size.trim(),
         color: color.trim(),
         link: link.trim(),
         image_url: nextImageUrl,
         image_path: nextImagePath,
         category,
-        subcategory: subcategory || null,
+        subcategory: normalizedSubcategory || null,
         image_zoom: imageZoom,
         image_position_x: imagePositionX,
         image_position_y: imagePositionY,
@@ -408,9 +474,10 @@ export default function InventoryPage() {
       <header className="border-b border-[#A6B7C5]/60 bg-[#F7F5EE]/90">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 lg:px-8">
           <Link href="/" className="font-serif text-xl font-semibold italic">my closet</Link>
-          <nav className="flex items-center gap-5 text-sm">
-            <Link href="/" className="text-[#344552]">Today</Link>
+          <nav className="flex items-center gap-3 text-sm">
+            <Link href="/" className="hidden text-[#344552] sm:inline">Today</Link>
             <Link href="/inventory" className="font-medium underline underline-offset-4">Wardrobe</Link>
+            <Link href="/cutouts" className="text-[#344552]">Cutouts</Link>
             <AccountMenu />
           </nav>
         </div>
@@ -420,6 +487,11 @@ export default function InventoryPage() {
         {message?.type === "error" && !drawerOpen && (
           <p role="alert" className="mb-5 rounded-sm border border-[#663540]/30 bg-[#663540]/5 px-4 py-3 text-sm text-[#663540]">
             {message.text}
+          </p>
+        )}
+        {message?.type === "success" && !drawerOpen && (
+          <p role="status" className="mb-5 rounded-sm border border-[#344552]/20 bg-[#F7F5EE] px-4 py-3 text-sm text-[#344552]">
+            {message.text} <Link href="/cutouts" className="underline underline-offset-4">View cutouts</Link>
           </p>
         )}
 
@@ -478,14 +550,22 @@ export default function InventoryPage() {
                       src={item.image_url}
                       alt={`${item.brand} ${item.type}`}
                       className="h-full w-full object-cover"
+                      onLoad={(event) => {
+                        const ratio = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight;
+                        setItemImageRatios((current) => ({ ...current, [item.id]: ratio }));
+                      }}
                       style={{
-                        transform: `scale(${item.image_zoom || 1})`,
-                        objectPosition: `${item.image_position_x ?? 50}% ${item.image_position_y ?? 50}%`,
+                        transform: getImageTransform(
+                          item.image_zoom || 1,
+                          itemImageRatios[item.id] ? item.image_position_x ?? 50 : 50,
+                          itemImageRatios[item.id] ? item.image_position_y ?? 50 : 50,
+                          itemImageRatios[item.id] || 0.75,
+                        ),
                       }}
                     />
                   ) : (
                     <div className="flex h-full items-end p-4">
-                      <span className="text-xs uppercase tracking-[0.16em] text-[#344552]/70">{item.type}</span>
+                      <span className="text-xs tracking-[0.16em] text-[#344552]/70">{singularizeGarmentType(item.type)}</span>
                     </div>
                   )}
                 </div>
@@ -494,11 +574,11 @@ export default function InventoryPage() {
                     <div className="min-w-0">
                       <h2 className="truncate font-medium">{item.brand}</h2>
                       <p className="mt-1 text-sm text-[#344552]/80">
-                        {item.category ? wardrobeCategoryLabels[item.category] : "uncategorized"}
-                        {item.subcategory ? ` · ${item.subcategory}` : item.type ? ` · ${item.type}` : ""}
-                        {` · Size ${item.size}`}
+                        {item.category ? wardrobeCategoryLabels[item.category].toLowerCase() : "uncategorized"}
+                        {item.subcategory || item.type ? ` · ${singularizeGarmentType(item.subcategory || item.type)}` : ""}
+                        {` · size ${item.size.toLowerCase()}`}
                       </p>
-                      {item.color && <p className="mt-1 text-sm text-[#344552]/70">{item.color}</p>}
+                      {item.color && <p className="mt-1 text-sm text-[#344552]/70">{item.color.toLowerCase()}</p>}
                     </div>
                     <div className="flex flex-none gap-3">
                       <button
@@ -522,6 +602,16 @@ export default function InventoryPage() {
                     <a href={item.link} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm underline underline-offset-4">
                       View original
                     </a>
+                  )}
+                  {item.image_url && (
+                    <button
+                      type="button"
+                      onClick={() => createCutout(item)}
+                      disabled={generatingCutoutId !== null}
+                      className="mt-3 block text-sm font-medium underline underline-offset-4 disabled:cursor-wait disabled:opacity-50"
+                    >
+                      {generatingCutoutId === item.id ? "Removing background…" : "Create transparent cutout"}
+                    </button>
                   )}
                 </div>
               </li>
@@ -623,37 +713,61 @@ export default function InventoryPage() {
                       onPointerMove={handleImagePointerMove}
                       onPointerUp={handleImagePointerUp}
                       onPointerCancel={handleImagePointerUp}
-                      onWheel={handleImageWheel}
-                      onDoubleClick={() => {
-                        setImageZoom(1);
-                        setImagePositionX(50);
-                        setImagePositionY(50);
-                      }}
                     >
                       <img
                         src={imagePreview}
                         alt="Garment preview"
                         draggable={false}
                         className="h-full w-full select-none object-cover"
-                        style={{ transform: `scale(${imageZoom})`, objectPosition: `${imagePositionX}% ${imagePositionY}%` }}
+                        onLoad={(event) => setPreviewAspect({
+                          src: imagePreview,
+                          ratio: event.currentTarget.naturalWidth / event.currentTarget.naturalHeight,
+                        })}
+                        style={{
+                          transform: getImageTransform(
+                            imageZoom,
+                            imagePositionX,
+                            imagePositionY,
+                            previewAspect?.src === imagePreview ? previewAspect.ratio : 0.75,
+                          ),
+                          transformOrigin: "center",
+                        }}
                       />
                     </div>
-                    <div className="flex items-center justify-between px-3 py-2 text-xs font-normal text-[#344552]/70">
-                      <span>Drag to reposition · Use trackpad or mouse wheel to zoom</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setImageZoom(1);
-                          setImagePositionX(50);
-                          setImagePositionY(50);
-                        }}
-                        className="underline underline-offset-4"
-                      >
-                        Reset
-                      </button>
-                      <button type="button" onClick={removeImage} className="text-[#663540] underline underline-offset-4">
-                        Remove image
-                      </button>
+                    <div className="grid gap-2 px-3 py-3 text-xs font-normal text-[#344552]/70">
+                      <label className="flex items-center gap-3">
+                        <span className="w-12">Zoom</span>
+                        <input
+                          type="range"
+                          min="1"
+                          max="3"
+                          step="0.05"
+                          value={imageZoom}
+                          onChange={(event) => setImageZoom(Number(event.target.value))}
+                          className="min-w-0 flex-1 accent-[#344552]"
+                          aria-label="Photo zoom"
+                        />
+                        <span className="w-10 text-right">{Math.round(imageZoom * 100)}%</span>
+                      </label>
+                      <div className="flex items-center justify-between">
+                        <span>Drag to reposition</span>
+                        <div className="flex gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImageZoom(1);
+                              setImagePositionX(50);
+                              setImagePositionY(50);
+                            }}
+                            className="underline underline-offset-4"
+                          >
+                            Reset
+                          </button>
+                          <button type="button" onClick={removeImage} className="text-[#663540] underline underline-offset-4">
+                            Remove image
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -760,6 +874,24 @@ export default function InventoryPage() {
       )}
     </main>
   );
+}
+
+function getImageTransform(zoom: number, positionX: number, positionY: number, imageAspectRatio = 0.75) {
+  const frameAspectRatio = 0.75;
+  const maxHorizontalOffset = (Math.max(1, imageAspectRatio / frameAspectRatio) * zoom - 1) / 2;
+  const maxVerticalOffset = (Math.max(1, frameAspectRatio / imageAspectRatio) * zoom - 1) / 2;
+  const horizontalOffset = ((50 - positionX) / 50) * maxHorizontalOffset * 100;
+  const verticalOffset = ((50 - positionY) / 50) * maxVerticalOffset * 100;
+  return `translate(${horizontalOffset}%, ${verticalOffset}%) scale(${zoom})`;
+}
+
+function getMaxPanOffsets(frameWidth: number, frameHeight: number, imageAspectRatio: number, zoom: number) {
+  const coverWidth = Math.max(frameWidth, frameHeight * imageAspectRatio);
+  const coverHeight = Math.max(frameHeight, frameWidth / imageAspectRatio);
+  return {
+    x: Math.max(0, (coverWidth * zoom - frameWidth) / 2),
+    y: Math.max(0, (coverHeight * zoom - frameHeight) / 2),
+  };
 }
 
 function inferCategory(value: string): WardrobeCategory {

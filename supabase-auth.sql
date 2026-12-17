@@ -104,3 +104,85 @@ create policy "Users can delete wardrobe images"
     bucket_id = 'wardrobe-images'
     and (select auth.uid())::text = (storage.foldername(name))[1]
   );
+
+-- Reusable AI cutouts linked to inventory items.
+create table if not exists public.garment_cutouts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete cascade,
+  item_id uuid references public.clothing_items(id) on delete cascade,
+  source_image_url text,
+  cutout_url text not null,
+  cutout_path text not null,
+  description text,
+  provider text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.garment_cutouts
+  add column if not exists user_id uuid references auth.users(id) on delete cascade,
+  add column if not exists item_id uuid references public.clothing_items(id) on delete cascade,
+  add column if not exists source_image_url text,
+  add column if not exists cutout_url text,
+  add column if not exists cutout_path text,
+  add column if not exists description text,
+  add column if not exists provider text,
+  add column if not exists created_at timestamptz default now();
+
+create index if not exists garment_cutouts_item_id_idx on public.garment_cutouts(item_id);
+create index if not exists garment_cutouts_user_id_idx on public.garment_cutouts(user_id);
+alter table public.garment_cutouts enable row level security;
+
+drop policy if exists "Users can view their own garment cutouts" on public.garment_cutouts;
+create policy "Users can view their own garment cutouts"
+  on public.garment_cutouts for select
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "Users can insert their own garment cutouts" on public.garment_cutouts;
+create policy "Users can insert their own garment cutouts"
+  on public.garment_cutouts for insert
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Users can update their own garment cutouts" on public.garment_cutouts;
+create policy "Users can update their own garment cutouts"
+  on public.garment_cutouts for update
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Users can delete their own garment cutouts" on public.garment_cutouts;
+create policy "Users can delete their own garment cutouts"
+  on public.garment_cutouts for delete
+  using ((select auth.uid()) = user_id);
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'garment-cutouts',
+  'garment-cutouts',
+  true,
+  10485760,
+  array['image/png']
+)
+ on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Users can view garment cutouts" on storage.objects;
+create policy "Users can view garment cutouts"
+  on storage.objects for select
+  using (bucket_id = 'garment-cutouts');
+
+drop policy if exists "Users can upload garment cutouts" on storage.objects;
+create policy "Users can upload garment cutouts"
+  on storage.objects for insert
+  with check (
+    bucket_id = 'garment-cutouts'
+    and (select auth.uid())::text = (storage.foldername(name))[1]
+  );
+
+drop policy if exists "Users can delete garment cutouts" on storage.objects;
+create policy "Users can delete garment cutouts"
+  on storage.objects for delete
+  using (
+    bucket_id = 'garment-cutouts'
+    and (select auth.uid())::text = (storage.foldername(name))[1]
+  );

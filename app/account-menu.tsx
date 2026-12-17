@@ -87,6 +87,13 @@ export default function AccountMenu() {
           >
             My wardrobe
           </Link>
+          <Link
+            href="/cutouts"
+            onClick={() => setOpen(false)}
+            className="block rounded px-3 py-2 text-sm hover:bg-[#DCE7F0]"
+          >
+            Garment cutouts
+          </Link>
           <form action="/auth/signout" method="post">
             <button
               type="submit"

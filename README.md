@@ -44,7 +44,8 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
    - Add `http://localhost:3000/auth/callback` to the redirect allow list.
    - Add the deployed callback URL, such as `https://your-domain.com/auth/callback`, for production.
    - Set the site URL to `http://localhost:3000` locally.
-3. Run `supabase-auth.sql` in the Supabase SQL Editor to add per-user ownership and row-level security to `clothing_items`.
-4. Start the app with `npm run dev` and visit `http://localhost:3000/login`.
+3. Run `supabase-auth.sql` in the Supabase SQL Editor to configure wardrobe storage, linked garment cutouts, and row-level security.
+4. Configure either `REMOVEBG_API_KEY` (or `BACKGROUND_REMOVAL_API_KEY`) or `HUGGINGFACE_API_KEY` in the app environment to enable AI background removal.
+5. Start the app with `npm run dev` and visit `http://localhost:3000/login`.
 
 Email sign-up may require confirmation based on the Supabase email settings. Google sign-in requires provider configuration in both Supabase and Google Cloud.
