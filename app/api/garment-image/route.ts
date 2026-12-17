@@ -45,6 +45,8 @@ function isLikelyProductImage(value: string) {
     "logo", "icon", "favicon", "sprite", "avatar", "placeholder", "blank", "spinner",
     "loading", "banner", "header", "footer", "payment", "paypal", "applepay", "googlepay",
     "trustpilot", "badge", "seal", "social", "instagram", "facebook", "twitter", "pinterest",
+    "swatch", "color-chip", "colorchip", "colour-chip", "colourchip", "gradient", "checker",
+    "circle", "roundel", "wishlist", "heart", "cart", "bag", "account", "search", "menu",
   ];
 
   if (rejected.some((term) => candidate.includes(term))) return false;
@@ -55,6 +57,30 @@ function isLikelyProductImage(value: string) {
   }
 
   return true;
+}
+
+async function fetchShopifyGallery(pageUrl: URL) {
+  const productMatch = pageUrl.pathname.match(/\/products\/([^/]+)/i);
+  if (!productMatch) return [];
+
+  const handle = decodeURIComponent(productMatch[1]);
+  const endpoint = new URL(`/products/${encodeURIComponent(handle)}.js`, pageUrl.origin);
+
+  try {
+    const response = await fetch(endpoint, {
+      redirect: "follow",
+      headers: { "user-agent": "Mozilla/5.0 (compatible; ClosetNotes/1.0)" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return [];
+
+    const product = await response.json() as { images?: unknown[] };
+    return Array.isArray(product.images)
+      ? product.images.filter((image): image is string => typeof image === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function GET(request: Request) {
@@ -89,15 +115,17 @@ export async function GET(request: Request) {
       signal: AbortSignal.timeout(10000),
     });
 
-    if (!response.ok) {
+    const shopifyCandidates = await fetchShopifyGallery(pageUrl);
+
+    if (!response.ok && shopifyCandidates.length === 0) {
       return NextResponse.json(
-        { error: "This product page didn’t allow us to find its photo." },
+        { error: "This store blocks automatic photo lookup. Upload a photo or paste a direct product image link." },
         { status: 422 },
       );
     }
 
-    const html = await response.text();
-    const found: Array<string | null> = [];
+    const html = response.ok ? await response.text() : "";
+    const found: Array<string | null> = [...shopifyCandidates];
 
     const metaPattern = /<meta[^>]+(?:property|name)=["']([^"']+)["'][^>]+content=["']([^"']+)["'][^>]*>/gi;
     for (const match of html.matchAll(metaPattern)) {
@@ -126,11 +154,15 @@ export async function GET(request: Request) {
     for (const match of html.matchAll(imagePattern)) {
       const tag = match[0];
       const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
-      const alt = altMatch?.[1]?.toLowerCase() || "";
-      const rejectedAlt = /logo|icon|payment|social|banner|header|footer|badge|placeholder/i.test(alt);
-      if (rejectedAlt) continue;
+      const alt = altMatch?.[1]?.toLowerCase().trim() || "";
+      const contextMatch = tag.match(/\b(?:class|id|data-testid)=["']([^"']*)["']/i);
+      const context = contextMatch?.[1]?.toLowerCase() || "";
 
-      const sourcePattern = /(?:src|data-src|data-original|data-lazy|data-image|content)=["']([^"']+)["']/gi;
+      const rejectedAlt = /logo|icon|payment|social|banner|header|footer|badge|placeholder|swatch|color/i.test(alt);
+      const likelyProduct = /product|gallery|media|model|item|image|zoom|main/.test(`${alt} ${context}`);
+      if (rejectedAlt || !likelyProduct) continue;
+
+      const sourcePattern = /(?:src|data-src|data-original|data-lazy|data-image)=["']([^"']+)["']/gi;
       for (const source of tag.matchAll(sourcePattern)) found.push(source[1]);
 
       const srcsetMatch = tag.match(/\bsrcset=["']([^"']+)["']/i);
@@ -141,10 +173,12 @@ export async function GET(request: Request) {
       }
     }
 
-    const cssImagePattern = /(?:background(?:-image)?\s*:\s*)?url\(["']?([^"')]+)["']?\)/gi;
-    for (const match of html.matchAll(cssImagePattern)) found.push(match[1]);
+    let imageUrls = uniqueImageUrls(found, pageUrl);
 
-    const imageUrls = uniqueImageUrls(found, pageUrl);
+    if (imageUrls.length === 0) {
+      const shopifyCandidates = await fetchShopifyGallery(pageUrl);
+      imageUrls = uniqueImageUrls(shopifyCandidates, pageUrl);
+    }
 
     if (imageUrls.length === 0) {
       return NextResponse.json(
