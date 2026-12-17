@@ -19,17 +19,42 @@ function uniqueImageUrls(values: Array<string | null>, pageUrl: URL) {
 
     const url = new URL(absoluteUrl);
     if (!["http:", "https:"].includes(url.protocol)) continue;
+    if (!isLikelyProductImage(url.toString())) continue;
+
+    // Shopify and other CDNs often expose the same photo at multiple widths.
+    url.searchParams.delete("width");
+    url.searchParams.delete("w");
+    url.searchParams.delete("height");
+    url.searchParams.delete("h");
 
     const normalized = url.toString();
     if (seen.has(normalized)) continue;
-    if (/logo|icon|sprite|avatar|placeholder|blank/i.test(normalized)) continue;
 
     seen.add(normalized);
     images.push(normalized);
-    if (images.length >= 12) break;
+    if (images.length >= 30) break;
   }
 
   return images;
+}
+
+function isLikelyProductImage(value: string) {
+  const candidate = value.toLowerCase().split("?")[0];
+
+  const rejected = [
+    "logo", "icon", "favicon", "sprite", "avatar", "placeholder", "blank", "spinner",
+    "loading", "banner", "header", "footer", "payment", "paypal", "applepay", "googlepay",
+    "trustpilot", "badge", "seal", "social", "instagram", "facebook", "twitter", "pinterest",
+  ];
+
+  if (rejected.some((term) => candidate.includes(term))) return false;
+  if (/\.(gif|svg|ico)(?:$|\?)/i.test(candidate)) return false;
+  if (!/\.(jpg|jpeg|png|webp|avif)(?:$|\?|\/)/i.test(candidate)) {
+    // Many storefront CDNs use extensionless image routes.
+    if (!/cdn|image|media|product|shop|upload/i.test(candidate)) return false;
+  }
+
+  return true;
 }
 
 export async function GET(request: Request) {
@@ -97,8 +122,27 @@ export async function GET(request: Request) {
       }
     }
 
-    const imagePattern = /<img[^>]+(?:src|data-src|data-original)=["']([^"']+)["'][^>]*>/gi;
-    for (const match of html.matchAll(imagePattern)) found.push(match[1]);
+    const imagePattern = /<img\b[^>]*>/gi;
+    for (const match of html.matchAll(imagePattern)) {
+      const tag = match[0];
+      const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
+      const alt = altMatch?.[1]?.toLowerCase() || "";
+      const rejectedAlt = /logo|icon|payment|social|banner|header|footer|badge|placeholder/i.test(alt);
+      if (rejectedAlt) continue;
+
+      const sourcePattern = /(?:src|data-src|data-original|data-lazy|data-image|content)=["']([^"']+)["']/gi;
+      for (const source of tag.matchAll(sourcePattern)) found.push(source[1]);
+
+      const srcsetMatch = tag.match(/\bsrcset=["']([^"']+)["']/i);
+      if (srcsetMatch) {
+        for (const entry of srcsetMatch[1].split(",")) {
+          found.push(entry.trim().split(/\s+/)[0]);
+        }
+      }
+    }
+
+    const cssImagePattern = /(?:background(?:-image)?\s*:\s*)?url\(["']?([^"')]+)["']?\)/gi;
+    for (const match of html.matchAll(cssImagePattern)) found.push(match[1]);
 
     const imageUrls = uniqueImageUrls(found, pageUrl);
 
