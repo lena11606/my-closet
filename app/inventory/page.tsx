@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
+import { Pencil, Trash2 } from "lucide-react";
 import AccountMenu from "@/app/account-menu";
 import {
   wardrobeCategories,
@@ -25,6 +26,7 @@ type ClothingItem = {
   image_position_y: number | null;
   category: WardrobeCategory | null;
   subcategory: string | null;
+  created_at: string;
 };
 
 export default function InventoryPage() {
@@ -33,6 +35,7 @@ export default function InventoryPage() {
   const [category, setCategory] = useState<WardrobeCategory | "">("");
   const [subcategory, setSubcategory] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<WardrobeCategory | "all">("all");
+  const [sortBy, setSortBy] = useState<"type" | "newest">("type");
   const [size, setSize] = useState("");
   const [color, setColor] = useState("");
   const [link, setLink] = useState("");
@@ -53,7 +56,6 @@ export default function InventoryPage() {
   const [itemImageRatios, setItemImageRatios] = useState<Record<string, number>>({});
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ClothingItem | null>(null);
-  const [generatingCutoutId, setGeneratingCutoutId] = useState<string | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; positionX: number; positionY: number; maxPanX: number; maxPanY: number } | null>(null);
 
   async function loadItems() {
@@ -272,11 +274,23 @@ export default function InventoryPage() {
   }
 
   async function createCutout(item: ClothingItem) {
-    setGeneratingCutoutId(item.id);
-    setMessage(null);
+    setMessage({ type: "success", text: `Creating a transparent cutout for ${item.brand}…` });
     let uploadedPath: string | null = null;
 
     try {
+      const { data: existingCutout, error: existingCutoutError } = await supabase
+        .from("garment_cutouts")
+        .select("id")
+        .eq("item_id", item.id)
+        .eq("source_image_url", item.image_url)
+        .limit(1)
+        .maybeSingle();
+      if (existingCutoutError) throw existingCutoutError;
+      if (existingCutout) {
+        setMessage({ type: "success", text: `A cutout for ${item.brand} is already in your collection.` });
+        return;
+      }
+
       const { data: { user } } = await supabase.auth.getUser();
       const { data: { session } } = await supabase.auth.getSession();
       if (!user || !session?.access_token) throw new Error("Please sign in again before creating a cutout.");
@@ -321,10 +335,10 @@ export default function InventoryPage() {
       console.error(error);
       setMessage({
         type: "error",
-        text: error instanceof Error ? error.message : "The cutout could not be saved. Please try again.",
+        text: error instanceof Error
+          ? `The item was saved, but its transparent cutout could not be created: ${error.message}`
+          : "The item was saved, but its transparent cutout could not be created.",
       });
-    } finally {
-      setGeneratingCutoutId(null);
     }
   }
 
@@ -415,6 +429,24 @@ export default function InventoryPage() {
       setDrawerOpen(false);
       setDeleteTarget(null);
       await loadItems();
+      if (nextImageUrl) {
+        void createCutout({
+          id: result.data.id,
+          brand: values.brand,
+          type: values.type,
+          size: values.size,
+          color: values.color,
+          link: values.link,
+          image_url: nextImageUrl,
+          image_path: nextImagePath,
+          image_zoom: values.image_zoom,
+          image_position_x: values.image_position_x,
+          image_position_y: values.image_position_y,
+          category: values.category,
+          subcategory: values.subcategory,
+          created_at: new Date().toISOString(),
+        });
+      }
     } catch (error) {
       console.error(error);
       const details = error as { code?: string; message?: string };
@@ -465,9 +497,13 @@ export default function InventoryPage() {
     await loadItems();
   }
 
-  const filteredItems = items.filter(
-    (item) => categoryFilter === "all" || item.category === categoryFilter,
-  );
+  const filteredItems = items
+    .filter((item) => categoryFilter === "all" || item.category === categoryFilter)
+    .sort((first, second) => sortBy === "type"
+      ? singularizeGarmentType(first.subcategory || first.type).localeCompare(
+          singularizeGarmentType(second.subcategory || second.type),
+        ) || first.brand.localeCompare(second.brand)
+      : second.created_at.localeCompare(first.created_at));
 
   return (
     <main className="min-h-screen bg-[#DCE7F0] text-[#292D31]">
@@ -512,19 +548,33 @@ export default function InventoryPage() {
           </button>
         </div>
 
-        <div className="mb-5 max-w-md">
-          <label htmlFor="category-filter" className="mb-2 block text-sm font-medium">Category</label>
-          <select
-            id="category-filter"
-            value={categoryFilter}
-            onChange={(event) => setCategoryFilter(event.target.value as WardrobeCategory | "all")}
-            className="w-full rounded border border-[#A6B7C5] bg-[#F7F5EE] px-4 py-3 text-sm outline-none focus:border-[#344552]"
-          >
-            <option value="all">All categories</option>
-            {(Object.keys(wardrobeCategoryLabels) as WardrobeCategory[]).map((categoryKey) => (
-              <option key={categoryKey} value={categoryKey}>{wardrobeCategoryLabels[categoryKey]}</option>
-            ))}
-          </select>
+        <div className="mb-5 grid max-w-2xl gap-4 sm:grid-cols-2">
+          <label htmlFor="category-filter" className="flex flex-col gap-2 text-sm font-medium">
+            Category
+            <select
+              id="category-filter"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value as WardrobeCategory | "all")}
+              className="w-full rounded border border-[#A6B7C5] bg-[#F7F5EE] px-4 py-3 text-sm font-normal outline-none focus:border-[#344552]"
+            >
+              <option value="all">All categories</option>
+              {(Object.keys(wardrobeCategoryLabels) as WardrobeCategory[]).map((categoryKey) => (
+                <option key={categoryKey} value={categoryKey}>{wardrobeCategoryLabels[categoryKey]}</option>
+              ))}
+            </select>
+          </label>
+          <label htmlFor="inventory-sort" className="flex flex-col gap-2 text-sm font-medium">
+            Sort by
+            <select
+              id="inventory-sort"
+              value={sortBy}
+              onChange={(event) => setSortBy(event.target.value as "type" | "newest")}
+              className="w-full rounded border border-[#A6B7C5] bg-[#F7F5EE] px-4 py-3 text-sm font-normal outline-none focus:border-[#344552]"
+            >
+              <option value="type">Clothing type (A–Z)</option>
+              <option value="newest">Recently added</option>
+            </select>
+          </label>
         </div>
 
         {loading ? (
@@ -543,26 +593,34 @@ export default function InventoryPage() {
         ) : (
           <ul className="grid grid-cols-2 gap-2 min-[560px]:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
             {filteredItems.map((item) => (
-              <li key={item.id} className="overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
+              <li key={item.id} className="group relative overflow-hidden rounded-sm border border-[#A6B7C5] bg-[#F7F5EE]">
                 <div className="aspect-[3/4] overflow-hidden bg-[linear-gradient(145deg,#F7F5EE_0%,#DCD8D2_100%)]">
                   {item.image_url ? (
-                    <img
-                      src={item.image_url}
-                      alt={`${item.brand} ${item.type}`}
-                      className="h-full w-full object-cover"
-                      onLoad={(event) => {
-                        const ratio = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight;
-                        setItemImageRatios((current) => ({ ...current, [item.id]: ratio }));
-                      }}
-                      style={{
-                        transform: getImageTransform(
-                          item.image_zoom || 1,
-                          itemImageRatios[item.id] ? item.image_position_x ?? 50 : 50,
-                          itemImageRatios[item.id] ? item.image_position_y ?? 50 : 50,
-                          itemImageRatios[item.id] || 0.75,
-                        ),
-                      }}
-                    />
+                    <a
+                      href={item.link || undefined}
+                      target={item.link ? "_blank" : undefined}
+                      rel={item.link ? "noreferrer" : undefined}
+                      aria-label={item.link ? `Open ${item.brand} product link` : undefined}
+                      className="block h-full w-full"
+                    >
+                      <img
+                        src={item.image_url}
+                        alt={`${item.brand} ${item.type}`}
+                        className="h-full w-full object-cover"
+                        onLoad={(event) => {
+                          const ratio = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight;
+                          setItemImageRatios((current) => ({ ...current, [item.id]: ratio }));
+                        }}
+                        style={{
+                          transform: getImageTransform(
+                            item.image_zoom || 1,
+                            itemImageRatios[item.id] ? item.image_position_x ?? 50 : 50,
+                            itemImageRatios[item.id] ? item.image_position_y ?? 50 : 50,
+                            itemImageRatios[item.id] || 0.75,
+                          ),
+                        }}
+                      />
+                    </a>
                   ) : (
                     <div className="flex h-full items-end p-4">
                       <span className="text-xs tracking-[0.16em] text-[#344552]/70">{singularizeGarmentType(item.type)}</span>
@@ -570,9 +628,15 @@ export default function InventoryPage() {
                   )}
                 </div>
                 <div className="p-2.5 sm:p-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="truncate font-medium">{item.brand}</h2>
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="break-words font-medium leading-snug">
+                        {item.link ? (
+                          <a href={item.link} target="_blank" rel="noreferrer" className="hover:underline">
+                            {item.brand}
+                          </a>
+                        ) : item.brand}
+                      </h2>
                       <p className="mt-1 text-sm text-[#344552]/80">
                         {item.category ? wardrobeCategoryLabels[item.category].toLowerCase() : "uncategorized"}
                         {item.subcategory || item.type ? ` · ${singularizeGarmentType(item.subcategory || item.type)}` : ""}
@@ -580,39 +644,27 @@ export default function InventoryPage() {
                       </p>
                       {item.color && <p className="mt-1 text-sm text-[#344552]/70">{item.color.toLowerCase()}</p>}
                     </div>
-                    <div className="flex flex-none gap-3">
+                    <div className="flex flex-none gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                       <button
                         type="button"
                         onClick={() => openEditDrawer(item)}
-                        className="text-xs underline underline-offset-4"
+                        aria-label={`Edit ${item.brand}`}
+                        title="Edit item"
+                        className="flex h-7 w-7 items-center justify-center rounded text-[#344552]/60 hover:bg-[#DCE7F0] hover:text-[#344552] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#344552]"
                       >
-                        Edit
+                        <Pencil size={15} strokeWidth={1.8} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(item)}
                         aria-label={`Delete ${item.brand} ${item.type}`}
-                        className="text-xs text-[#663540] underline underline-offset-4"
+                        title="Delete item"
+                        className="flex h-7 w-7 items-center justify-center rounded text-[#663540]/60 hover:bg-[#663540]/10 hover:text-[#663540] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#663540]"
                       >
-                        Delete
+                        <Trash2 size={15} strokeWidth={1.8} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
-                  {item.link && (
-                    <a href={item.link} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm underline underline-offset-4">
-                      View original
-                    </a>
-                  )}
-                  {item.image_url && (
-                    <button
-                      type="button"
-                      onClick={() => createCutout(item)}
-                      disabled={generatingCutoutId !== null}
-                      className="mt-3 block text-sm font-medium underline underline-offset-4 disabled:cursor-wait disabled:opacity-50"
-                    >
-                      {generatingCutoutId === item.id ? "Removing background…" : "Create transparent cutout"}
-                    </button>
-                  )}
                 </div>
               </li>
             ))}
